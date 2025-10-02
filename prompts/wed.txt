@@ -1,0 +1,9 @@
+Create a 1-hour math practice worksheet on permutations and combinations. Structure it as follows:
+
+Warm-up (10 min): 6 short problems calculating 
+P(n,r) and C(n,r), both with and without replacement.
+
+Main drill (30 min): 8–10 word problems testing recognition of when order matters (permutation) vs. when it doesn’t (combination). Include both small-number calculations and larger factorial expressions.
+
+Applied problems (20 min): 4–5 probability problems involving permutations/combinations (e.g., choosing teams, arranging digits, card draws).
+Provide full solutions, step by step.

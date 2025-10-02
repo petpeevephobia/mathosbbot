@@ -1,0 +1,8 @@
+Create a 1-hour math practice worksheet on the binomial theorem and mixed review of permutations, combinations, and Bayes’ theorem. Structure it as follows:
+
+Warm-up (10 min): 5 binomial expansions (x+y) squared, asking for coefficients, middle term, and general term.
+
+Main drill (30 min): 6–8 binomial probability problems (finding probability of exactly k successes in n trials, cumulative probabilities, using Binomial theorem)
+
+Mixed review (20 min): 4–5 integrated problems combining binomial distributions with Bayes or permutation/combination reasoning. Example: biased vs. fair coin, probability of heads via Bayes + binomial.
+Provide step-by-step solutions with explanations.

@@ -1,0 +1,8 @@
+Create a 1-hour math practice worksheet on probability with a focus on Bayes’ Theorem. Structure it as follows:
+
+Warm-up (10 min): 6 conditional probability problems (P(A∣B), P(A∩B), complements).
+
+Main drill (30 min): 6–8 Bayes’ Theorem problems involving multiple possible processes (like urns, fair vs. biased coins, medical tests). Require calculation of likelihoods, use of principle of indifference, and full Bayes formula.
+
+Applied problems (20 min): 3–4 scenario-based problems requiring tree diagrams or comparing posterior probabilities.
+Provide complete step-by-step solutions.

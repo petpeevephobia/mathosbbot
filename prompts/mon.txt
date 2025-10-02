@@ -1,0 +1,8 @@
+Create a 1-hour math practice worksheet on exponent simplification and the relationship between exponents and logarithms. Structure it as follows:
+
+Warm-up (10 min): 10 quick exponent simplification problems (involving positive, negative, fractional exponents, and products/quotients).
+
+Main drill (30 min): 8–10 problems mixing exponents and logarithms, where I must switch between forms (e.g., rewrite exponential equations in log form, simplify log expressions, solve for variables).
+
+Applied problems (20 min): 4–5 real-world style word problems (e.g., solving for time or rate in compound interest or population growth).
+Provide full solutions at the end, step by step.
