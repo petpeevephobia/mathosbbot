@@ -31,51 +31,68 @@ if not OPENAI_API_KEY:
 # Initialize OpenAI client
 openai_client = OpenAI(api_key=OPENAI_API_KEY)
 
-# Google Drive API setup - Using OAuth2 instead of Service Account
+# Google Drive API setup - Using Service Account for production
 GOOGLE_CREDENTIALS_FILE = os.getenv('GOOGLE_CREDENTIALS_FILE', 'credentials.json')
 GOOGLE_SCOPES = ['https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/documents']
 
-# Initialize Google services with OAuth2
+# Initialize Google services with Service Account (production-ready)
 try:
-    from google.auth.transport.requests import Request
-    from google.oauth2.credentials import Credentials
-    from google_auth_oauthlib.flow import InstalledAppFlow
-    import pickle
+    # Check if we're in production (Fly.io sets PORT env var)
+    is_production = os.getenv('PORT') is not None
     
-    creds = None
-    # The file token.pickle stores the user's access and refresh tokens.
-    if os.path.exists('token.pickle'):
-        with open('token.pickle', 'rb') as token:
-            creds = pickle.load(token)
-    
-    # If there are no (valid) credentials available, let the user log in.
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
+    if is_production:
+        # In production, use service account credentials
+        if os.path.exists(GOOGLE_CREDENTIALS_FILE):
+            creds = service_account.Credentials.from_service_account_file(
+                GOOGLE_CREDENTIALS_FILE, scopes=GOOGLE_SCOPES)
+            drive_service = build('drive', 'v3', credentials=creds)
+            docs_service = build('docs', 'v1', credentials=creds)
+            google_services_available = True
+            logger.info("Google services initialized with Service Account (production)")
         else:
-            flow = InstalledAppFlow.from_client_secrets_file(
-                GOOGLE_CREDENTIALS_FILE, GOOGLE_SCOPES)
-            # Use local server with proper redirect URI
-            try:
-                creds = flow.run_local_server(port=8080, open_browser=True)
-            except Exception as e:
-                logger.warning(f"Auto-open browser failed: {e}")
-                print("\n" + "="*50)
-                print("BROWSER AUTO-OPEN FAILED")
-                print("="*50)
-                print("Please manually open this URL in your browser:")
-                print(flow.authorization_url()[0])
-                print("="*50)
-                creds = flow.run_local_server(port=8080, open_browser=False)
+            logger.warning("Google credentials file not found in production")
+            google_services_available = False
+    else:
+        # In development, use OAuth2 flow
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        from google_auth_oauthlib.flow import InstalledAppFlow
+        import pickle
         
-        # Save the credentials for the next run
-        with open('token.pickle', 'wb') as token:
-            pickle.dump(creds, token)
-    
-    drive_service = build('drive', 'v3', credentials=creds)
-    docs_service = build('docs', 'v1', credentials=creds)
-    google_services_available = True
-    logger.info("Google services initialized with OAuth2")
+        creds = None
+        # The file token.pickle stores the user's access and refresh tokens.
+        if os.path.exists('token.pickle'):
+            with open('token.pickle', 'rb') as token:
+                creds = pickle.load(token)
+        
+        # If there are no (valid) credentials available, let the user log in.
+        if not creds or not creds.valid:
+            if creds and creds.expired and creds.refresh_token:
+                creds.refresh(Request())
+            else:
+                flow = InstalledAppFlow.from_client_secrets_file(
+                    GOOGLE_CREDENTIALS_FILE, GOOGLE_SCOPES)
+                # Use local server with proper redirect URI
+                try:
+                    creds = flow.run_local_server(port=8080, open_browser=True)
+                except Exception as e:
+                    logger.warning(f"Auto-open browser failed: {e}")
+                    print("\n" + "="*50)
+                    print("BROWSER AUTO-OPEN FAILED")
+                    print("="*50)
+                    print("Please manually open this URL in your browser:")
+                    print(flow.authorization_url()[0])
+                    print("="*50)
+                    creds = flow.run_local_server(port=8080, open_browser=False)
+            
+            # Save the credentials for the next run
+            with open('token.pickle', 'wb') as token:
+                pickle.dump(creds, token)
+        
+        drive_service = build('drive', 'v3', credentials=creds)
+        docs_service = build('docs', 'v1', credentials=creds)
+        google_services_available = True
+        logger.info("Google services initialized with OAuth2 (development)")
     
 except Exception as e:
     logger.warning(f"Google services not available: {e}")
@@ -132,6 +149,11 @@ def clean_text_formatting(text: str) -> str:
     text = text.strip()
     
     return text
+
+
+
+
+
 
 async def get_or_create_mathos_folder() -> str:
     """Get or create the MathOS folder in Google Drive and return its ID."""
@@ -234,6 +256,13 @@ I'm your personal math practice assistant. I can help you with:
 • Guide you through step-by-step solutions
 • Practice arithmetic, algebra, and more!
 
+📅 Weekly Practice Schedule:
+• Monday: Exponents & Logarithms
+• Tuesday: Change of Base Formula & Growth/Decay Models
+• Wednesday: Permutations & Combinations
+• Thursday: Probability & Bayes' Theorem
+• Friday: Binomial Theorem & Mixed Review
+
 Use /help to see all available commands.
 
 Let's start practicing math together! 🚀
@@ -269,6 +298,10 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             await update.message.reply_text("🤖 Generating your personalized math practice session...")
             chatgpt_response = await get_chatgpt_response(prompt)
             
+            # Store the worksheet content globally for grading
+            global latest_worksheet_content
+            latest_worksheet_content = chatgpt_response
+            
             # Always create Google Doc for practice sessions
             current_date = datetime.now().strftime("%B %d, %Y")
             doc_title = f"MathOS Practice - {current_day}, {current_date}"
@@ -299,6 +332,11 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         logger.error(f"Practice command error: {e}")
         await update.message.reply_text(f"❌ An error occurred while loading your practice session. Please try again later.")
 
+
+
+
+
+
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
@@ -307,6 +345,18 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 /start - Welcome message and introduction
 /help - Show this help message
 /practice - Start a math practice session
+
+🧮 MathOS Features:
+• Generate personalized math practice worksheets
+• Create Google Docs with your practice sessions
+• Practice different math topics each day
+• Get immediate feedback on your work
+
+💡 How It Works:
+• Use /practice to generate a new math worksheet
+• Your worksheet will be created as a Google Doc
+• Practice the problems and check your answers
+• Get a new worksheet each day with different topics
 
 Ready to practice some math? Use /practice to begin! 🎯
     """
@@ -321,9 +371,20 @@ def main() -> None:
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("practice", practice_command))
+    
 
-    # Run the bot until the user presses Ctrl-C
-    application.run_polling(allowed_updates=Update.ALL_TYPES)
+    # Check if we're in production (Fly.io)
+    is_production = os.getenv('PORT') is not None
+    
+    if is_production:
+        logger.info("Starting bot in production mode (Fly.io)")
+        # In production, use webhook mode for better performance
+        # For now, we'll use polling but this can be enhanced with webhooks
+        application.run_polling(allowed_updates=Update.ALL_TYPES)
+    else:
+        logger.info("Starting bot in development mode")
+        # Run the bot until the user presses Ctrl-C
+        application.run_polling(allowed_updates=Update.ALL_TYPES)
 
 if __name__ == '__main__':
     main()
