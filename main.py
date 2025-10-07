@@ -39,10 +39,15 @@ GOOGLE_SCOPES = ['https://www.googleapis.com/auth/drive.file', 'https://www.goog
 try:
     # Check if we're in production (Fly.io sets PORT env var)
     is_production = os.getenv('PORT') is not None
+    logger.info(f"Production mode: {is_production}, PORT env var: {os.getenv('PORT')}")
     
     if is_production:
         # In production, use service account credentials from environment variable
         import json
+        
+        logger.info("Production mode detected - initializing Google services")
+        logger.info(f"All env vars starting with GOOGLE: {[k for k in os.environ.keys() if k.startswith('GOOGLE')]}")
+        logger.info(f"GOOGLE_CREDENTIALS_FILE env var: {os.getenv('GOOGLE_CREDENTIALS_FILE', 'NOT_SET')}")
         
         # Try to get credentials from environment variable first
         google_creds_json = os.getenv('GOOGLE_CREDENTIALS_FILE')
