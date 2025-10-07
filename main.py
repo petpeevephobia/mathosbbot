@@ -18,6 +18,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+logger.info("Application starting up...")
+
 # Bot token from environment variables
 BOT_TOKEN = os.getenv('BOT_TOKEN')
 if not BOT_TOKEN:
@@ -34,6 +36,9 @@ openai_client = OpenAI(api_key=OPENAI_API_KEY)
 # Google Drive API setup - Using Service Account for production
 GOOGLE_CREDENTIALS_FILE = os.getenv('GOOGLE_CREDENTIALS_FILE', 'credentials.json')
 GOOGLE_SCOPES = ['https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/documents']
+
+logger.info("About to initialize Google services...")
+logger.info(f"GOOGLE_CREDENTIALS_FILE: {GOOGLE_CREDENTIALS_FILE}")
 
 # Initialize Google services with Service Account (production-ready)
 logger.info("Starting Google services initialization...")
@@ -379,17 +384,12 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
+v1.8
 📚 Available Commands:
 
 /start - Welcome message and introduction
 /help - Show this help message
 /practice - Start a math practice session
-
-🧮 MathOS Features:
-• Generate personalized math practice worksheets
-• Create Google Docs with your practice sessions
-• Practice different math topics each day
-• Get immediate feedback on your work
 
 💡 How It Works:
 • Use /practice to generate a new math worksheet
