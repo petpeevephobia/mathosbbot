@@ -46,18 +46,30 @@ try:
         
         # Try to get credentials from environment variable first
         google_creds_json = os.getenv('GOOGLE_CREDENTIALS_FILE')
+        logger.info(f"GOOGLE_CREDENTIALS_FILE env var exists: {google_creds_json is not None}")
         if google_creds_json:
             try:
+                logger.info("Attempting to parse Google credentials JSON...")
                 # Parse the JSON from environment variable
                 creds_info = json.loads(google_creds_json)
+                logger.info(f"Successfully parsed credentials. Type: {type(creds_info)}")
+                logger.info(f"Credentials keys: {list(creds_info.keys()) if isinstance(creds_info, dict) else 'Not a dict'}")
+                
                 creds = service_account.Credentials.from_service_account_info(
                     creds_info, scopes=GOOGLE_SCOPES)
+                logger.info("Service account credentials created successfully")
+                
                 drive_service = build('drive', 'v3', credentials=creds)
                 docs_service = build('docs', 'v1', credentials=creds)
                 google_services_available = True
                 logger.info("Google services initialized with Service Account from env var (production)")
+            except json.JSONDecodeError as e:
+                logger.error(f"JSON parsing error: {e}")
+                logger.error(f"First 100 chars of credentials: {google_creds_json[:100] if google_creds_json else 'None'}")
+                google_services_available = False
             except Exception as e:
-                logger.error(f"Failed to parse Google credentials from env var: {e}")
+                logger.error(f"Failed to initialize Google services: {e}")
+                logger.error(f"Error type: {type(e)}")
                 google_services_available = False
         elif os.path.exists(GOOGLE_CREDENTIALS_FILE):
             # Fallback to file if env var not set
