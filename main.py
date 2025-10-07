@@ -41,16 +41,34 @@ try:
     is_production = os.getenv('PORT') is not None
     
     if is_production:
-        # In production, use service account credentials
-        if os.path.exists(GOOGLE_CREDENTIALS_FILE):
+        # In production, use service account credentials from environment variable
+        import json
+        
+        # Try to get credentials from environment variable first
+        google_creds_json = os.getenv('GOOGLE_CREDENTIALS_FILE')
+        if google_creds_json:
+            try:
+                # Parse the JSON from environment variable
+                creds_info = json.loads(google_creds_json)
+                creds = service_account.Credentials.from_service_account_info(
+                    creds_info, scopes=GOOGLE_SCOPES)
+                drive_service = build('drive', 'v3', credentials=creds)
+                docs_service = build('docs', 'v1', credentials=creds)
+                google_services_available = True
+                logger.info("Google services initialized with Service Account from env var (production)")
+            except Exception as e:
+                logger.error(f"Failed to parse Google credentials from env var: {e}")
+                google_services_available = False
+        elif os.path.exists(GOOGLE_CREDENTIALS_FILE):
+            # Fallback to file if env var not set
             creds = service_account.Credentials.from_service_account_file(
                 GOOGLE_CREDENTIALS_FILE, scopes=GOOGLE_SCOPES)
             drive_service = build('drive', 'v3', credentials=creds)
             docs_service = build('docs', 'v1', credentials=creds)
             google_services_available = True
-            logger.info("Google services initialized with Service Account (production)")
+            logger.info("Google services initialized with Service Account from file (production)")
         else:
-            logger.warning("Google credentials file not found in production")
+            logger.warning("Google credentials not found in production (neither env var nor file)")
             google_services_available = False
     else:
         # In development, use OAuth2 flow
