@@ -52,6 +52,7 @@ try:
     # Check if we're in production (Fly.io sets PORT env var)
     is_production = os.getenv('PORT') is not None
     logger.info(f"Production mode: {is_production}, PORT env var: {os.getenv('PORT')}")
+    logger.info(f"All environment variables: {dict(os.environ)}")
     
     # Check if we have Service Account credentials (works in both dev and production)
     google_creds_json = os.getenv('GOOGLE_CREDENTIALS_FILE')
@@ -377,7 +378,7 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.15
+v1.17
 📚 Available Commands:
 
 /start - Welcome message and introduction
