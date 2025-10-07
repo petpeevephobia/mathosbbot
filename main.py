@@ -36,6 +36,7 @@ GOOGLE_CREDENTIALS_FILE = os.getenv('GOOGLE_CREDENTIALS_FILE', 'credentials.json
 GOOGLE_SCOPES = ['https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/documents']
 
 # Initialize Google services with Service Account (production-ready)
+logger.info("Starting Google services initialization...")
 try:
     # Check if we're in production (Fly.io sets PORT env var)
     is_production = os.getenv('PORT') is not None
@@ -130,7 +131,10 @@ try:
         logger.info("Google services initialized with OAuth2 (development)")
     
 except Exception as e:
-    logger.warning(f"Google services not available: {e}")
+    logger.error(f"Google services initialization failed: {e}")
+    logger.error(f"Error type: {type(e)}")
+    import traceback
+    logger.error(f"Traceback: {traceback.format_exc()}")
     google_services_available = False
 
 async def get_chatgpt_response(prompt: str) -> str:
