@@ -5,8 +5,6 @@ from dotenv import load_dotenv
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 from openai import OpenAI
-from google.oauth2 import service_account
-from googleapiclient.discovery import build
 
 # Load environment variables from .env file
 load_dotenv()
@@ -19,6 +17,14 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 logger.info("Application starting up...")
+
+try:
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import build
+    logger.info("Google API imports successful")
+except ImportError as e:
+    logger.error(f"Failed to import Google API modules: {e}")
+    raise
 
 # Bot token from environment variables
 BOT_TOKEN = os.getenv('BOT_TOKEN')
@@ -47,58 +53,45 @@ try:
     is_production = os.getenv('PORT') is not None
     logger.info(f"Production mode: {is_production}, PORT env var: {os.getenv('PORT')}")
     
-    if is_production:
-        # In production, use service account credentials from environment variable
-        import json
-        
-        logger.info("Production mode detected - initializing Google services")
-        logger.info(f"All env vars starting with GOOGLE: {[k for k in os.environ.keys() if k.startswith('GOOGLE')]}")
-        logger.info(f"GOOGLE_CREDENTIALS_FILE env var: {os.getenv('GOOGLE_CREDENTIALS_FILE', 'NOT_SET')}")
-        
-        # Try to get credentials from environment variable first
-        google_creds_json = os.getenv('GOOGLE_CREDENTIALS_FILE')
-        logger.info(f"GOOGLE_CREDENTIALS_FILE env var exists: {google_creds_json is not None}")
-        if google_creds_json:
-            try:
-                logger.info("Attempting to parse Google credentials JSON...")
-                # Parse the JSON from environment variable
-                creds_info = json.loads(google_creds_json)
-                logger.info(f"Successfully parsed credentials. Type: {type(creds_info)}")
-                logger.info(f"Credentials keys: {list(creds_info.keys()) if isinstance(creds_info, dict) else 'Not a dict'}")
-                
+    # Check if we have Service Account credentials (works in both dev and production)
+    google_creds_json = os.getenv('GOOGLE_CREDENTIALS_FILE')
+    
+    if google_creds_json:
+        # Try to use Service Account credentials from environment variable
+        try:
+            logger.info("Attempting to use Service Account credentials from environment variable...")
+            import json
+            creds_info = json.loads(google_creds_json)
+            
+            # Check if it's a Service Account (not OAuth2)
+            if creds_info.get('type') == 'service_account':
+                logger.info("Service Account credentials detected")
                 creds = service_account.Credentials.from_service_account_info(
                     creds_info, scopes=GOOGLE_SCOPES)
-                logger.info("Service account credentials created successfully")
-                
                 drive_service = build('drive', 'v3', credentials=creds)
                 docs_service = build('docs', 'v1', credentials=creds)
                 google_services_available = True
-                logger.info("Google services initialized with Service Account from env var (production)")
-            except json.JSONDecodeError as e:
-                logger.error(f"JSON parsing error: {e}")
-                logger.error(f"First 100 chars of credentials: {google_creds_json[:100] if google_creds_json else 'None'}")
-                google_services_available = False
-            except Exception as e:
-                logger.error(f"Failed to initialize Google services: {e}")
-                logger.error(f"Error type: {type(e)}")
-                google_services_available = False
-        elif os.path.exists(GOOGLE_CREDENTIALS_FILE):
-            # Fallback to file if env var not set
-            creds = service_account.Credentials.from_service_account_file(
-                GOOGLE_CREDENTIALS_FILE, scopes=GOOGLE_SCOPES)
-            drive_service = build('drive', 'v3', credentials=creds)
-            docs_service = build('docs', 'v1', credentials=creds)
-            google_services_available = True
-            logger.info("Google services initialized with Service Account from file (production)")
-        else:
-            logger.warning("Google credentials not found in production (neither env var nor file)")
+                logger.info("Google services initialized with Service Account (works in both dev and production)")
+            else:
+                logger.warning("Credentials are not Service Account type, falling back to OAuth2")
+                raise ValueError("Not a Service Account")
+                
+        except Exception as e:
+            logger.warning(f"Failed to use Service Account credentials: {e}")
+            # Fall back to OAuth2 flow
             google_services_available = False
-    else:
-        # In development, use OAuth2 flow
-        from google.auth.transport.requests import Request
-        from google.oauth2.credentials import Credentials
-        from google_auth_oauthlib.flow import InstalledAppFlow
-        import pickle
+    
+    if not google_services_available:
+        # Fall back to OAuth2 flow (development only)
+        if is_production:
+            logger.warning("No valid Google credentials found in production")
+            google_services_available = False
+        else:
+            # In development, use OAuth2 flow
+            from google.auth.transport.requests import Request
+            from google.oauth2.credentials import Credentials
+            from google_auth_oauthlib.flow import InstalledAppFlow
+            import pickle
         
         creds = None
         # The file token.pickle stores the user's access and refresh tokens.
@@ -384,7 +377,7 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.8
+v1.14
 📚 Available Commands:
 
 /start - Welcome message and introduction
