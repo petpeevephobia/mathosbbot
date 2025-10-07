@@ -18,6 +18,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application code
 COPY . .
 
+# Copy token.pickle if it exists (for OAuth2)
+COPY token.pickle* ./
+
 # Create directory for prompts if it doesn't exist
 RUN mkdir -p prompts
 
