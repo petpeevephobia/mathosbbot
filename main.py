@@ -70,7 +70,16 @@ try:
         
         if not creds or not creds.valid:
             if creds and creds.expired and creds.refresh_token:
-                creds.refresh(Request())
+                try:
+                    logger.info("Refreshing expired OAuth2 token...")
+                    creds.refresh(Request())
+                    # Save the refreshed token
+                    with open('token.pickle', 'wb') as token:
+                        pickle.dump(creds, token)
+                    logger.info("OAuth2 token refreshed successfully")
+                except Exception as e:
+                    logger.error(f"Failed to refresh OAuth2 token: {e}")
+                    google_services_available = False
             else:
                 logger.warning("No valid OAuth2 token found in production")
                 google_services_available = False
@@ -85,8 +94,10 @@ try:
         from google.oauth2.credentials import Credentials
         from google_auth_oauthlib.flow import InstalledAppFlow
         import pickle
+        import json
         
         creds = None
+        google_services_available = False
         # The file token.pickle stores the user's access and refresh tokens.
         if os.path.exists('token.pickle'):
             with open('token.pickle', 'rb') as token:
@@ -95,31 +106,55 @@ try:
         # If there are no (valid) credentials available, let the user log in.
         if not creds or not creds.valid:
             if creds and creds.expired and creds.refresh_token:
+                logger.info("Refreshing expired token...")
                 creds.refresh(Request())
+                google_services_available = True
             else:
-                flow = InstalledAppFlow.from_client_secrets_file(
-                    GOOGLE_CREDENTIALS_FILE, GOOGLE_SCOPES)
-                # Use local server with proper redirect URI
-                try:
-                    creds = flow.run_local_server(port=8080, open_browser=True)
-                except Exception as e:
-                    logger.warning(f"Auto-open browser failed: {e}")
-                    print("\n" + "="*50)
-                    print("BROWSER AUTO-OPEN FAILED")
-                    print("="*50)
-                    print("Please manually open this URL in your browser:")
-                    print(flow.authorization_url()[0])
-                    print("="*50)
-                    creds = flow.run_local_server(port=8080, open_browser=False)
+                logger.info("No valid token found, starting OAuth2 flow...")
+                # Load OAuth2 credentials from environment variable
+                google_creds_json = os.getenv('GOOGLE_CREDENTIALS_FILE')
+                if google_creds_json:
+                    try:
+                        logger.info("Loading OAuth2 credentials from environment...")
+                        client_config = json.loads(google_creds_json)
+                        flow = InstalledAppFlow.from_client_config(
+                            client_config, GOOGLE_SCOPES)
+                        logger.info("Starting OAuth2 flow...")
+                        # Use local server with proper redirect URI
+                        try:
+                            creds = flow.run_local_server(port=8080, open_browser=True)
+                            logger.info("OAuth2 flow completed successfully")
+                            google_services_available = True
+                        except Exception as e:
+                            logger.warning(f"Auto-open browser failed: {e}")
+                            print("\n" + "="*50)
+                            print("BROWSER AUTO-OPEN FAILED")
+                            print("="*50)
+                            print("Please manually open this URL in your browser:")
+                            print(flow.authorization_url()[0])
+                            print("="*50)
+                            creds = flow.run_local_server(port=8080, open_browser=False)
+                            logger.info("OAuth2 flow completed successfully (manual)")
+                            google_services_available = True
+                    except Exception as e:
+                        logger.error(f"Failed to load OAuth2 credentials: {e}")
+                        google_services_available = False
+                else:
+                    logger.error("No OAuth2 credentials found")
+                    google_services_available = False
             
             # Save the credentials for the next run
-            with open('token.pickle', 'wb') as token:
-                pickle.dump(creds, token)
+            if google_services_available and creds:
+                logger.info("Saving token to token.pickle...")
+                with open('token.pickle', 'wb') as token:
+                    pickle.dump(creds, token)
+                logger.info("Token saved successfully")
         
-        drive_service = build('drive', 'v3', credentials=creds)
-        docs_service = build('docs', 'v1', credentials=creds)
-        google_services_available = True
-        logger.info("Google services initialized with OAuth2 (development)")
+        if google_services_available:
+            drive_service = build('drive', 'v3', credentials=creds)
+            docs_service = build('docs', 'v1', credentials=creds)
+            google_services_available = True
+            logger.info("Google services initialized with OAuth2 (development)")
     
 except Exception as e:
     logger.error(f"Google services initialization failed: {e}")
