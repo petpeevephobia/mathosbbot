@@ -39,6 +39,9 @@ if not OPENAI_API_KEY:
 # Initialize OpenAI client
 openai_client = OpenAI(api_key=OPENAI_API_KEY)
 
+# Global variable to store the latest worksheet content
+latest_worksheet_content = None
+
 # Google Drive API setup - Using Service Account for production
 GOOGLE_CREDENTIALS_FILE = os.getenv('GOOGLE_CREDENTIALS_FILE', 'credentials.json')
 GOOGLE_SCOPES = ['https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/documents']
@@ -214,6 +217,23 @@ def clean_text_formatting(text: str) -> str:
     text = text.strip()
     
     return text
+
+def parse_worksheet_solutions(worksheet_content: str) -> dict:
+    """Parse worksheet content to extract solutions by question number."""
+    import re
+    
+    solutions = {}
+    
+    # Try to find solutions in the format "Solution 1:", "Solution 2:", etc.
+    solution_pattern = r'Solution\s+(\d+):?\s*(.*?)(?=Solution\s+\d+:|$)'
+    matches = re.finditer(solution_pattern, worksheet_content, re.DOTALL | re.IGNORECASE)
+    
+    for match in matches:
+        question_num = int(match.group(1))
+        solution_text = match.group(2).strip()
+        solutions[question_num] = solution_text
+    
+    return solutions
 
 
 
@@ -442,7 +462,7 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     # Get current day of the week
     current_day = datetime.now().strftime("%A")
     logger.info(f"Practice command called on: {current_day}")
-    # current_day = "Monday"  # Uncomment this line to test with Monday
+    current_day = "Monday"  # Testing mode - force Monday
     
     # Map day names to file names
     day_files = {
@@ -510,21 +530,122 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 
 
+async def check_answer_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Check if the user's answer matches the solution and provide explanation if wrong."""
+    global latest_worksheet_content
+    
+    # Check if there's a worksheet available
+    if not latest_worksheet_content:
+        await update.message.reply_text(
+            "❌ No worksheet found. Please generate a worksheet first using /practice"
+        )
+        return
+    
+    # Check if the user provided the required arguments
+    if not context.args or len(context.args) < 2:
+        await update.message.reply_text(
+            "❌ Please provide the question number and your answer.\n\n"
+            "Usage: /check <question_number> <your_answer>\n"
+            "Example: /check 1 42"
+        )
+        return
+    
+    try:
+        # Parse the question number
+        question_num = int(context.args[0])
+        
+        # Get the user's answer (join all remaining args in case the answer has spaces)
+        user_answer = ' '.join(context.args[1:])
+        
+        # Parse the worksheet to get solutions
+        solutions = parse_worksheet_solutions(latest_worksheet_content)
+        
+        # Check if the question number exists
+        if question_num not in solutions:
+            await update.message.reply_text(
+                f"❌ Question {question_num} not found in the current worksheet. "
+                f"Available questions: {', '.join(map(str, sorted(solutions.keys())))}"
+            )
+            return
+        
+        # Get the correct solution
+        correct_solution = solutions[question_num]
+        
+        # Clean text formatting from the solution
+        cleaned_solution = clean_text_formatting(correct_solution)
+        
+        # Check if the user's answer matches the solution
+        # Simple comparison - could be enhanced with more sophisticated matching
+        user_answer_normalized = user_answer.strip().lower()
+        solution_normalized = correct_solution.strip().lower()
+        
+        # Check if user's answer appears in the solution
+        if user_answer_normalized in solution_normalized:
+            await update.message.reply_text(
+                f"✅ Correct! Great job!\n\n"
+                f"Your answer: {user_answer}\n"
+                f"Solution: {cleaned_solution}"
+            )
+        else:
+            # User's answer is incorrect - ask ChatGPT to explain why
+            await update.message.reply_text("🤔 Checking your answer...")
+            
+            explanation_prompt = f"""
+The student answered a math problem incorrectly. Please explain why their answer is wrong and guide them to the correct solution.
+
+Question Number: {question_num}
+Student's Answer: {user_answer}
+Correct Solution: {correct_solution}
+
+Please provide a clear, encouraging explanation that:
+1. Explains what the student did wrong
+2. Shows the correct approach step-by-step
+3. Helps them understand the concept better
+
+Keep your explanation concise and student-friendly.
+"""
+            
+            explanation = await get_chatgpt_response(explanation_prompt)
+            
+            # Clean text formatting from the explanation
+            cleaned_explanation = clean_text_formatting(explanation)
+            
+            await update.message.reply_text(
+                f"❌ Not quite right.\n\n"
+                f"Your answer: {user_answer}\n\n"
+                f"{cleaned_explanation}"
+            )
+            
+    except ValueError:
+        await update.message.reply_text(
+            "❌ Invalid question number. Please provide a valid number.\n\n"
+            "Usage: /check <question_number> <your_answer>"
+        )
+    except Exception as e:
+        logger.error(f"Check answer error: {e}")
+        await update.message.reply_text(
+            "❌ An error occurred while checking your answer. Please try again."
+        )
+
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.18
+v1.20
 📚 Available Commands:
 
 /start - Welcome message and introduction
 /help - Show this help message
 /practice - Start a math practice session
+/check <question_number> <your_answer> - Check your answer and get feedback
 
 💡 How It Works:
 • Use /practice to generate a new math worksheet
 • Your worksheet will be created as a Google Doc
-• Practice the problems and check your answers
+• Practice the problems and use /check to verify your answers
+• Get detailed explanations if your answer is incorrect
 • Get a new worksheet each day with different topics
+
+Example: /check 1 42
 
 Ready to practice some math? Use /practice to begin! 🎯
     """
@@ -539,6 +660,7 @@ def main() -> None:
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("practice", practice_command))
+    application.add_handler(CommandHandler("check", check_answer_command))
     
 
     # Check if we're in production (Fly.io)
