@@ -462,7 +462,7 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     # Get current day of the week
     current_day = datetime.now().strftime("%A")
     logger.info(f"Practice command called on: {current_day}")
-    current_day = "Monday"  # Testing mode - force Monday
+    # current_day = "Monday"  # Testing mode - force Monday
     
     # Map day names to file names
     day_files = {
