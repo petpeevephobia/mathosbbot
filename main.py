@@ -220,6 +220,48 @@ def clean_text_formatting(text: str) -> str:
 
 
 
+async def refresh_google_credentials():
+    """Refresh Google OAuth2 credentials if they're expired."""
+    global drive_service, docs_service, google_services_available
+    
+    try:
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        import pickle
+        
+        if os.path.exists('token.pickle'):
+            with open('token.pickle', 'rb') as token:
+                creds = pickle.load(token)
+            
+            if creds and creds.expired and creds.refresh_token:
+                logger.info("OAuth2 token expired, refreshing...")
+                creds.refresh(Request())
+                
+                # Save the refreshed token
+                with open('token.pickle', 'wb') as token:
+                    pickle.dump(creds, token)
+                
+                # Rebuild services with new credentials
+                drive_service = build('drive', 'v3', credentials=creds)
+                docs_service = build('docs', 'v1', credentials=creds)
+                google_services_available = True
+                
+                logger.info("OAuth2 token refreshed successfully")
+                return True
+            elif creds and creds.valid:
+                logger.info("OAuth2 token is still valid")
+                return True
+            else:
+                logger.error("OAuth2 token is invalid and cannot be refreshed")
+                return False
+        else:
+            logger.error("No token.pickle file found")
+            return False
+            
+    except Exception as e:
+        logger.error(f"Failed to refresh OAuth2 credentials: {e}")
+        return False
+
 async def get_or_create_mathos_folder() -> str:
     """Get or create the MathOS folder in Google Drive and return its ID."""
     try:
@@ -253,6 +295,9 @@ async def create_google_doc(title: str, content: str) -> str:
     
     try:
         logger.info(f"Creating Google Doc: {title}")
+        
+        # Try to refresh credentials if needed
+        await refresh_google_credentials()
         
         # Get or create the MathOS folder
         folder_id = await get_or_create_mathos_folder()
@@ -308,6 +353,64 @@ async def create_google_doc(title: str, content: str) -> str:
     except Exception as e:
         logger.error(f"Google Docs creation error: {e}")
         logger.error(f"Error type: {type(e)}")
+        
+        # Check if it's an authentication error and try to refresh
+        if "401" in str(e) or "unauthorized" in str(e).lower() or "invalid_grant" in str(e).lower():
+            logger.info("Authentication error detected, attempting to refresh credentials...")
+            refresh_success = await refresh_google_credentials()
+            if refresh_success:
+                logger.info("Credentials refreshed, retrying Google Doc creation...")
+                # Retry the operation once
+                try:
+                    # Get or create the MathOS folder
+                    folder_id = await get_or_create_mathos_folder()
+                    if not folder_id:
+                        logger.error("Could not create or find MathOS folder on retry")
+                        return None
+                    
+                    # Create a Google Doc using Drive API
+                    file_metadata = {
+                        'name': title,
+                        'parents': [folder_id],
+                        'mimeType': 'application/vnd.google-apps.document'
+                    }
+                    
+                    doc = drive_service.files().create(body=file_metadata, fields='id').execute()
+                    doc_id = doc['id']
+                    
+                    # Clean the content before adding to Google Doc
+                    cleaned_content = clean_text_formatting(content)
+                    
+                    # Add content using Docs API
+                    requests = [
+                        {
+                            'insertText': {
+                                'location': {'index': 1},
+                                'text': cleaned_content
+                            }
+                        }
+                    ]
+                    docs_service.documents().batchUpdate(documentId=doc_id, body={'requests': requests}).execute()
+                    
+                    # Make the document publicly accessible
+                    permission = {
+                        'type': 'anyone',
+                        'role': 'reader'
+                    }
+                    drive_service.permissions().create(fileId=doc_id, body=permission).execute()
+                    
+                    # Return the document URL
+                    doc_url = f'https://docs.google.com/document/d/{doc_id}/edit'
+                    logger.info(f"Google Doc created successfully on retry: {doc_url}")
+                    return doc_url
+                    
+                except Exception as retry_error:
+                    logger.error(f"Retry failed: {retry_error}")
+                    return None
+            else:
+                logger.error("Failed to refresh credentials")
+                return None
+        
         return None
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -338,7 +441,8 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     """Send a message when the command /practice is issued."""
     # Get current day of the week
     current_day = datetime.now().strftime("%A")
-    # current_day = "Monday"
+    logger.info(f"Practice command called on: {current_day}")
+    # current_day = "Monday"  # Uncomment this line to test with Monday
     
     # Map day names to file names
     day_files = {
@@ -348,6 +452,9 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         "Thursday": "thurs.txt",
         "Friday": "fri.txt"
     }
+    
+    logger.info(f"Available days: {list(day_files.keys())}")
+    logger.info(f"Current day in day_files: {current_day in day_files}")
     
     try:
         # Get the filename for the current day
@@ -388,7 +495,8 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             
         else:
             # Default message for weekends
-            practice_message = f"📅 Today is {current_day} - Take a  break!"
+            logger.info(f"Weekend detected: {current_day}")
+            practice_message = f"🏖️ Today is {current_day} - It's a weekend, take a break!"
             await update.message.reply_text(practice_message)
         
     except FileNotFoundError:
