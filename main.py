@@ -1,10 +1,11 @@
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, time
 from dotenv import load_dotenv
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 from openai import OpenAI
+import pytz
 
 # Load environment variables from .env file
 load_dotenv()
@@ -627,10 +628,19 @@ Keep your explanation concise and student-friendly.
             "❌ An error occurred while checking your answer. Please try again."
         )
 
+async def daily_token_refresh(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Background job to refresh OAuth2 token daily."""
+    logger.info("Running daily token refresh job...")
+    success = await refresh_google_credentials()
+    if success:
+        logger.info("Daily token refresh completed successfully")
+    else:
+        logger.error("Daily token refresh failed")
+
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.22
+v1.23
 📚 Available Commands:
 
 /start - Welcome message and introduction
@@ -662,6 +672,17 @@ def main() -> None:
     application.add_handler(CommandHandler("practice", practice_command))
     application.add_handler(CommandHandler("check", check_answer_command))
     
+    # Schedule daily token refresh job
+    job_queue = application.job_queue
+    if job_queue:
+        # Run initial refresh 10 seconds after startup
+        job_queue.run_once(daily_token_refresh, when=10)
+        logger.info("Initial token refresh scheduled in 10 seconds")
+        
+        # Run daily at 12:00 AM Singapore time (UTC+8)
+        singapore_tz = pytz.timezone('Asia/Singapore')
+        job_queue.run_daily(daily_token_refresh, time=time(hour=0, minute=0, second=0, tzinfo=singapore_tz))
+        logger.info("Daily token refresh job scheduled at 12:00 AM Singapore time")
 
     # Check if we're in production (Fly.io)
     is_production = os.getenv('PORT') is not None
