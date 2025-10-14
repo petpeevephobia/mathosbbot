@@ -640,7 +640,7 @@ async def daily_token_refresh(context: ContextTypes.DEFAULT_TYPE) -> None:
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.23
+v1.24
 📚 Available Commands:
 
 /start - Welcome message and introduction
