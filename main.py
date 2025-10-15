@@ -67,6 +67,7 @@ try:
         import pickle
         
         creds = None
+        google_services_available = False
         # Try to load stored token
         if os.path.exists('token.pickle'):
             with open('token.pickle', 'rb') as token:
@@ -640,7 +641,7 @@ async def daily_token_refresh(context: ContextTypes.DEFAULT_TYPE) -> None:
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.24
+v1.25
 📚 Available Commands:
 
 /start - Welcome message and introduction
