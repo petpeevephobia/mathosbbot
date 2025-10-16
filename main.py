@@ -82,16 +82,18 @@ try:
                     with open('token.pickle', 'wb') as token:
                         pickle.dump(creds, token)
                     logger.info("OAuth2 token refreshed successfully")
+                    google_services_available = True
                 except Exception as e:
                     logger.error(f"Failed to refresh OAuth2 token: {e}")
                     google_services_available = False
             else:
                 logger.warning("No valid OAuth2 token found in production")
                 google_services_available = False
-        else:
+        
+        # Build services if credentials are valid
+        if google_services_available and creds and creds.valid:
             drive_service = build('drive', 'v3', credentials=creds)
             docs_service = build('docs', 'v1', credentials=creds)
-            google_services_available = True
             logger.info("Google services initialized with OAuth2 (production)")
     else:
         # In development, use OAuth2 flow
@@ -641,7 +643,7 @@ async def daily_token_refresh(context: ContextTypes.DEFAULT_TYPE) -> None:
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.25
+v1.26
 📚 Available Commands:
 
 /start - Welcome message and introduction
