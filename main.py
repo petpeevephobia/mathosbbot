@@ -1,11 +1,10 @@
 import logging
 import os
-from datetime import datetime, time
+from datetime import datetime
 from dotenv import load_dotenv
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 from openai import OpenAI
-import pytz
 
 # Load environment variables from .env file
 load_dotenv()
@@ -244,48 +243,6 @@ def parse_worksheet_solutions(worksheet_content: str) -> dict:
 
 
 
-async def refresh_google_credentials():
-    """Refresh Google OAuth2 credentials if they're expired."""
-    global drive_service, docs_service, google_services_available
-    
-    try:
-        from google.auth.transport.requests import Request
-        from google.oauth2.credentials import Credentials
-        import pickle
-        
-        if os.path.exists('token.pickle'):
-            with open('token.pickle', 'rb') as token:
-                creds = pickle.load(token)
-            
-            if creds and creds.expired and creds.refresh_token:
-                logger.info("OAuth2 token expired, refreshing...")
-                creds.refresh(Request())
-                
-                # Save the refreshed token
-                with open('token.pickle', 'wb') as token:
-                    pickle.dump(creds, token)
-                
-                # Rebuild services with new credentials
-                drive_service = build('drive', 'v3', credentials=creds)
-                docs_service = build('docs', 'v1', credentials=creds)
-                google_services_available = True
-                
-                logger.info("OAuth2 token refreshed successfully")
-                return True
-            elif creds and creds.valid:
-                logger.info("OAuth2 token is still valid")
-                return True
-            else:
-                logger.error("OAuth2 token is invalid and cannot be refreshed")
-                return False
-        else:
-            logger.error("No token.pickle file found")
-            return False
-            
-    except Exception as e:
-        logger.error(f"Failed to refresh OAuth2 credentials: {e}")
-        return False
-
 async def get_or_create_mathos_folder() -> str:
     """Get or create the MathOS folder in Google Drive and return its ID."""
     try:
@@ -319,9 +276,6 @@ async def create_google_doc(title: str, content: str) -> str:
     
     try:
         logger.info(f"Creating Google Doc: {title}")
-        
-        # Try to refresh credentials if needed
-        await refresh_google_credentials()
         
         # Get or create the MathOS folder
         folder_id = await get_or_create_mathos_folder()
@@ -377,64 +331,6 @@ async def create_google_doc(title: str, content: str) -> str:
     except Exception as e:
         logger.error(f"Google Docs creation error: {e}")
         logger.error(f"Error type: {type(e)}")
-        
-        # Check if it's an authentication error and try to refresh
-        if "401" in str(e) or "unauthorized" in str(e).lower() or "invalid_grant" in str(e).lower():
-            logger.info("Authentication error detected, attempting to refresh credentials...")
-            refresh_success = await refresh_google_credentials()
-            if refresh_success:
-                logger.info("Credentials refreshed, retrying Google Doc creation...")
-                # Retry the operation once
-                try:
-                    # Get or create the MathOS folder
-                    folder_id = await get_or_create_mathos_folder()
-                    if not folder_id:
-                        logger.error("Could not create or find MathOS folder on retry")
-                        return None
-                    
-                    # Create a Google Doc using Drive API
-                    file_metadata = {
-                        'name': title,
-                        'parents': [folder_id],
-                        'mimeType': 'application/vnd.google-apps.document'
-                    }
-                    
-                    doc = drive_service.files().create(body=file_metadata, fields='id').execute()
-                    doc_id = doc['id']
-                    
-                    # Clean the content before adding to Google Doc
-                    cleaned_content = clean_text_formatting(content)
-                    
-                    # Add content using Docs API
-                    requests = [
-                        {
-                            'insertText': {
-                                'location': {'index': 1},
-                                'text': cleaned_content
-                            }
-                        }
-                    ]
-                    docs_service.documents().batchUpdate(documentId=doc_id, body={'requests': requests}).execute()
-                    
-                    # Make the document publicly accessible
-                    permission = {
-                        'type': 'anyone',
-                        'role': 'reader'
-                    }
-                    drive_service.permissions().create(fileId=doc_id, body=permission).execute()
-                    
-                    # Return the document URL
-                    doc_url = f'https://docs.google.com/document/d/{doc_id}/edit'
-                    logger.info(f"Google Doc created successfully on retry: {doc_url}")
-                    return doc_url
-                    
-                except Exception as retry_error:
-                    logger.error(f"Retry failed: {retry_error}")
-                    return None
-            else:
-                logger.error("Failed to refresh credentials")
-                return None
-        
         return None
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -463,6 +359,138 @@ Let's start practicing math together! 🚀
 
 async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /practice is issued."""
+    global drive_service, docs_service, google_services_available
+    
+    # Force Google authentication/token refresh on every /practice command
+    await update.message.reply_text("🔐 Refreshing Google authentication...")
+    
+    try:
+        from google.auth.transport.requests import Request
+        from google.oauth2.credentials import Credentials
+        from google_auth_oauthlib.flow import InstalledAppFlow
+        import pickle
+        import json
+        
+        creds = None
+        auth_required = True
+        
+        # Try to load existing token
+        if os.path.exists('token.pickle'):
+            with open('token.pickle', 'rb') as token:
+                creds = pickle.load(token)
+        
+        # Always refresh or re-authenticate when /practice is called
+        if creds and creds.expired and creds.refresh_token:
+            try:
+                logger.info("Refreshing OAuth2 token for /practice command...")
+                creds.refresh(Request())
+                
+                # Save the refreshed token
+                with open('token.pickle', 'wb') as token:
+                    pickle.dump(creds, token)
+                
+                logger.info("Token refreshed successfully")
+                auth_required = False
+                
+            except Exception as e:
+                logger.warning(f"Token refresh failed: {e}, requiring new authentication")
+                auth_required = True
+        
+        # If authentication is still required, generate OAuth URL
+        if auth_required or not creds or not creds.valid:
+            await update.message.reply_text(
+                "🔑 Google authentication required!\n\n"
+                "Please authenticate with Google to create your practice worksheet. Generating authentication link...\n"
+            )
+            
+            # Check if we're in production or development
+            is_production = os.getenv('PORT') is not None
+            
+            if is_production:
+                # In production, we need manual OAuth flow
+                google_creds_json = os.getenv('GOOGLE_CREDENTIALS_FILE')
+                if not google_creds_json:
+                    await update.message.reply_text(
+                        "❌ Google credentials not configured. Please contact the administrator."
+                    )
+                    return
+                
+                try:
+                    client_config = json.loads(google_creds_json)
+                    flow = InstalledAppFlow.from_client_config(
+                        client_config, GOOGLE_SCOPES)
+                    
+                    # Generate authorization URL
+                    auth_url, _ = flow.authorization_url(prompt='consent')
+                    
+                    await update.message.reply_text(
+                        f"🔗 Please click this link to authenticate:\n\n{auth_url}\n\n"
+                        f"⚠️ Note: You'll need to complete authentication manually. "
+                        f"After authenticating, please run /practice again."
+                    )
+                    return
+                    
+                except Exception as e:
+                    logger.error(f"Failed to generate OAuth URL: {e}")
+                    await update.message.reply_text(
+                        "❌ Failed to generate authentication link. Please try again later."
+                    )
+                    return
+            else:
+                # In development, use local server flow
+                google_creds_json = os.getenv('GOOGLE_CREDENTIALS_FILE')
+                if not google_creds_json:
+                    await update.message.reply_text(
+                        "❌ Google credentials not configured. Please check your .env file."
+                    )
+                    return
+                
+                try:
+                    client_config = json.loads(google_creds_json)
+                    flow = InstalledAppFlow.from_client_config(
+                        client_config, GOOGLE_SCOPES)
+                    
+                    try:
+                        creds = flow.run_local_server(port=8080, open_browser=True)
+                    except Exception as e:
+                        logger.warning(f"Auto-open browser failed: {e}")
+                        creds = flow.run_local_server(port=8080, open_browser=False)
+                    
+                    # Save the credentials
+                    with open('token.pickle', 'wb') as token:
+                        pickle.dump(creds, token)
+                    
+                    logger.info("OAuth2 authentication completed")
+                    
+                except Exception as e:
+                    logger.error(f"OAuth flow failed: {e}")
+                    await update.message.reply_text(
+                        "❌ Authentication failed. Please try again."
+                    )
+                    return
+        
+        # Rebuild Google services with refreshed credentials
+        if creds and creds.valid:
+            drive_service = build('drive', 'v3', credentials=creds)
+            docs_service = build('docs', 'v1', credentials=creds)
+            google_services_available = True
+            logger.info("Google services initialized successfully")
+            
+            await update.message.reply_text("✅ Authentication successful!")
+        else:
+            await update.message.reply_text(
+                "❌ Authentication failed. Please try /practice again to re-authenticate."
+            )
+            return
+            
+    except Exception as e:
+        logger.error(f"Authentication error in /practice: {e}")
+        await update.message.reply_text(
+            "❌ An error occurred during authentication. Please try again."
+        )
+        return
+    
+    # Now proceed with generating the practice worksheet
     # Get current day of the week
     current_day = datetime.now().strftime("%A")
     logger.info(f"Practice command called on: {current_day}")
@@ -478,7 +506,7 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     }
     
     logger.info(f"Available days: {list(day_files.keys())}")
-    logger.info(f"Current day in day_files: {current_day in day_files}")
+    logger.info(f"current day in day_files: {current_day in day_files}")
     
     try:
         # Get the filename for the current day
@@ -631,19 +659,10 @@ Keep your explanation concise and student-friendly.
             "❌ An error occurred while checking your answer. Please try again."
         )
 
-async def daily_token_refresh(context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Background job to refresh OAuth2 token daily."""
-    logger.info("Running daily token refresh job...")
-    success = await refresh_google_credentials()
-    if success:
-        logger.info("Daily token refresh completed successfully")
-    else:
-        logger.error("Daily token refresh failed")
-
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.26
+v1.27
 📚 Available Commands:
 
 /start - Welcome message and introduction
@@ -675,17 +694,8 @@ def main() -> None:
     application.add_handler(CommandHandler("practice", practice_command))
     application.add_handler(CommandHandler("check", check_answer_command))
     
-    # Schedule daily token refresh job
-    job_queue = application.job_queue
-    if job_queue:
-        # Run initial refresh 10 seconds after startup
-        job_queue.run_once(daily_token_refresh, when=10)
-        logger.info("Initial token refresh scheduled in 10 seconds")
-        
-        # Run daily at 12:00 AM Singapore time (UTC+8)
-        singapore_tz = pytz.timezone('Asia/Singapore')
-        job_queue.run_daily(daily_token_refresh, time=time(hour=0, minute=0, second=0, tzinfo=singapore_tz))
-        logger.info("Daily token refresh job scheduled at 12:00 AM Singapore time")
+    # Token refresh is now handled on-demand via /practice command
+    logger.info("Token refresh will be triggered on-demand via /practice command")
 
     # Check if we're in production (Fly.io)
     is_production = os.getenv('PORT') is not None
