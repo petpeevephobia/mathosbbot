@@ -509,9 +509,21 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                         )
                     
                     # Store the flow temporarily for this user
+                    # Use both in-memory and file-based storage for reliability
                     if not hasattr(context.bot_data, 'pending_auth_flows'):
                         context.bot_data['pending_auth_flows'] = {}
                     context.bot_data['pending_auth_flows'][update.effective_user.id] = flow
+                    
+                    # Also save to file for persistence across restarts
+                    import pickle
+                    pending_flows_file = f'pending_auth_{update.effective_user.id}.pickle'
+                    with open(pending_flows_file, 'wb') as f:
+                        pickle.dump({
+                            'flow': flow,
+                            'user_id': update.effective_user.id,
+                            'timestamp': datetime.now().isoformat()
+                        }, f)
+                    logger.info(f"Saved pending auth flow to {pending_flows_file}")
                     
                     return
                     
@@ -756,7 +768,26 @@ async def auth_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         context.bot_data['pending_auth_flows'] = {}
     
     user_id = update.effective_user.id
-    if user_id not in context.bot_data['pending_auth_flows']:
+    flow = None
+    
+    # Try to get flow from memory first
+    if user_id in context.bot_data['pending_auth_flows']:
+        flow = context.bot_data['pending_auth_flows'][user_id]
+        logger.info(f"Found pending auth flow in memory for user {user_id}")
+    else:
+        # Try to load from file
+        import pickle
+        pending_flows_file = f'pending_auth_{user_id}.pickle'
+        if os.path.exists(pending_flows_file):
+            try:
+                with open(pending_flows_file, 'rb') as f:
+                    flow_data = pickle.load(f)
+                    flow = flow_data['flow']
+                    logger.info(f"Loaded pending auth flow from file for user {user_id}")
+            except Exception as e:
+                logger.error(f"Failed to load pending auth flow from file: {e}")
+        
+    if not flow:
         await update.message.reply_text(
             "❌ No pending authentication found.\n\n"
             "Please start by running /practice first to initiate authentication."
@@ -781,8 +812,7 @@ async def auth_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     try:
         await update.message.reply_text("🔄 Processing authorization code...")
         
-        # Get the stored flow
-        flow = context.bot_data['pending_auth_flows'][user_id]
+        # flow is already loaded from memory or file above
         
         # Check if input is a full URL or just a code
         if auth_input.startswith('http://') or auth_input.startswith('https://'):
@@ -819,8 +849,18 @@ async def auth_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         docs_service = build('docs', 'v1', credentials=creds)
         google_services_available = True
         
-        # Clean up the pending flow
-        del context.bot_data['pending_auth_flows'][user_id]
+        # Clean up the pending flow from memory
+        if user_id in context.bot_data.get('pending_auth_flows', {}):
+            del context.bot_data['pending_auth_flows'][user_id]
+        
+        # Clean up the pending flow file
+        pending_flows_file = f'pending_auth_{user_id}.pickle'
+        if os.path.exists(pending_flows_file):
+            try:
+                os.remove(pending_flows_file)
+                logger.info(f"Removed pending auth file: {pending_flows_file}")
+            except Exception as e:
+                logger.warning(f"Failed to remove pending auth file: {e}")
         
         logger.info(f"OAuth2 authentication completed for user {user_id}")
         
@@ -836,14 +876,23 @@ async def auth_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             "Please make sure you copied the entire code correctly.\n"
             "If the problem persists, try running /practice again to get a new authentication link."
         )
-        # Clean up the failed flow
-        if user_id in context.bot_data['pending_auth_flows']:
+        # Clean up the failed flow from memory
+        if user_id in context.bot_data.get('pending_auth_flows', {}):
             del context.bot_data['pending_auth_flows'][user_id]
+        
+        # Clean up the failed flow file
+        pending_flows_file = f'pending_auth_{user_id}.pickle'
+        if os.path.exists(pending_flows_file):
+            try:
+                os.remove(pending_flows_file)
+                logger.info(f"Removed failed pending auth file: {pending_flows_file}")
+            except Exception as e:
+                logger.warning(f"Failed to remove pending auth file: {e}")
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.2.4
+v1.2.4 - Persistent auth flows
 📚 Available Commands:
 
 /start - Welcome message and introduction
