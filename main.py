@@ -441,7 +441,10 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                     flow = InstalledAppFlow.from_client_config(
                         client_config, GOOGLE_SCOPES)
                     
-                    # Generate authorization URL (redirect_uri already set in client_config)
+                    # Set the redirect URI explicitly on the flow object
+                    flow.redirect_uri = 'urn:ietf:wg:oauth:2.0:oob'
+                    
+                    # Generate authorization URL
                     auth_url, _ = flow.authorization_url(prompt='consent')
                     
                     await update.message.reply_text(
@@ -764,7 +767,7 @@ async def auth_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.28
+v1.2.2
 📚 Available Commands:
 
 /start - Welcome message and introduction
