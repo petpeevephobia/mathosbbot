@@ -514,16 +514,24 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                         context.bot_data['pending_auth_flows'] = {}
                     context.bot_data['pending_auth_flows'][update.effective_user.id] = flow
                     
-                    # Also save to file for persistence across restarts
+                    # Also save flow data to file for persistence across restarts
+                    # Can't pickle the flow object itself, so save the client config
                     import pickle
+                    import json as json_lib
                     pending_flows_file = f'pending_auth_{update.effective_user.id}.pickle'
-                    with open(pending_flows_file, 'wb') as f:
-                        pickle.dump({
-                            'flow': flow,
-                            'user_id': update.effective_user.id,
-                            'timestamp': datetime.now().isoformat()
-                        }, f)
-                    logger.info(f"Saved pending auth flow to {pending_flows_file}")
+                    try:
+                        with open(pending_flows_file, 'wb') as f:
+                            pickle.dump({
+                                'client_config': client_config,
+                                'redirect_uri': redirect_uri,
+                                'scopes': GOOGLE_SCOPES,
+                                'user_id': update.effective_user.id,
+                                'timestamp': datetime.now().isoformat()
+                            }, f)
+                        logger.info(f"Saved pending auth flow data to {pending_flows_file}")
+                    except Exception as e:
+                        logger.error(f"Failed to save pending auth flow: {e}")
+                        # Continue anyway, in-memory storage might work
                     
                     return
                     
@@ -775,17 +783,28 @@ async def auth_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         flow = context.bot_data['pending_auth_flows'][user_id]
         logger.info(f"Found pending auth flow in memory for user {user_id}")
     else:
-        # Try to load from file
+        # Try to load from file and recreate the flow
         import pickle
+        from google_auth_oauthlib.flow import InstalledAppFlow
+        
         pending_flows_file = f'pending_auth_{user_id}.pickle'
         if os.path.exists(pending_flows_file):
             try:
                 with open(pending_flows_file, 'rb') as f:
                     flow_data = pickle.load(f)
-                    flow = flow_data['flow']
-                    logger.info(f"Loaded pending auth flow from file for user {user_id}")
+                
+                # Recreate the flow from saved data
+                flow = InstalledAppFlow.from_client_config(
+                    flow_data['client_config'], 
+                    flow_data['scopes']
+                )
+                flow.redirect_uri = flow_data['redirect_uri']
+                
+                logger.info(f"Recreated auth flow from file for user {user_id}")
             except Exception as e:
-                logger.error(f"Failed to load pending auth flow from file: {e}")
+                logger.error(f"Failed to recreate auth flow from file: {e}")
+                import traceback
+                logger.error(f"Traceback: {traceback.format_exc()}")
         
     if not flow:
         await update.message.reply_text(
@@ -892,7 +911,7 @@ async def auth_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.2.4 - Persistent auth flows
+v1.2.5
 📚 Available Commands:
 
 /start - Welcome message and introduction
