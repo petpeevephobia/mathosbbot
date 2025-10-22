@@ -843,7 +843,7 @@ async def auth_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.2.3
+v1.2.4
 📚 Available Commands:
 
 /start - Welcome message and introduction
