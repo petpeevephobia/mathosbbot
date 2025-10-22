@@ -351,6 +351,8 @@ I'm your personal math practice assistant. I can help you with:
 • Thursday: Probability & Bayes' Theorem
 • Friday: Binomial Theorem & Mixed Review
 
+⚠️ Note: You'll need to authenticate with Google when you first use /practice to create worksheets in your Google Drive.
+
 Use /help to see all available commands.
 
 Let's start practicing math together! 🚀
@@ -361,9 +363,7 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     """Send a message when the command /practice is issued."""
     global drive_service, docs_service, google_services_available
     
-    # Force Google authentication/token refresh on every /practice command
-    await update.message.reply_text("🔐 Refreshing Google authentication...")
-    
+    # Check and refresh Google authentication if needed
     try:
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
@@ -373,31 +373,44 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         
         creds = None
         auth_required = True
+        just_authenticated = False
         
         # Try to load existing token
         if os.path.exists('token.pickle'):
             with open('token.pickle', 'rb') as token:
                 creds = pickle.load(token)
         
-        # Always refresh or re-authenticate when /practice is called
-        if creds and creds.expired and creds.refresh_token:
-            try:
-                logger.info("Refreshing OAuth2 token for /practice command...")
-                creds.refresh(Request())
-                
-                # Save the refreshed token
-                with open('token.pickle', 'wb') as token:
-                    pickle.dump(creds, token)
-                
-                logger.info("Token refreshed successfully")
+        # Check if credentials are valid or can be refreshed
+        if creds:
+            if creds.valid:
+                # Token is still valid, no authentication needed
+                logger.info("OAuth2 token is valid, no refresh needed")
                 auth_required = False
-                
-            except Exception as e:
-                logger.warning(f"Token refresh failed: {e}, requiring new authentication")
+            elif creds.expired and creds.refresh_token:
+                # Token is expired but can be refreshed
+                try:
+                    await update.message.reply_text("🔐 Refreshing Google authentication...")
+                    logger.info("Refreshing OAuth2 token for /practice command...")
+                    creds.refresh(Request())
+                    
+                    # Save the refreshed token
+                    with open('token.pickle', 'wb') as token:
+                        pickle.dump(creds, token)
+                    
+                    logger.info("Token refreshed successfully")
+                    auth_required = False
+                    just_authenticated = True
+                    
+                except Exception as e:
+                    logger.warning(f"Token refresh failed: {e}, requiring new authentication")
+                    auth_required = True
+            else:
+                # Token exists but is invalid and can't be refreshed
+                logger.warning("Token is invalid and cannot be refreshed")
                 auth_required = True
         
-        # If authentication is still required, generate OAuth URL
-        if auth_required or not creds or not creds.valid:
+        # If authentication is required, generate OAuth URL
+        if auth_required:
             await update.message.reply_text(
                 "🔑 Google authentication required!\n\n"
                 "Please authenticate with Google to create your practice worksheet. Generating authentication link...\n"
@@ -407,7 +420,7 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             is_production = os.getenv('PORT') is not None
             
             if is_production:
-                # In production, we need manual OAuth flow
+                # In production, we need manual OAuth flow with OOB (out-of-band)
                 google_creds_json = os.getenv('GOOGLE_CREDENTIALS_FILE')
                 if not google_creds_json:
                     await update.message.reply_text(
@@ -417,17 +430,36 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 
                 try:
                     client_config = json.loads(google_creds_json)
+                    
+                    # Use OOB flow for production (returns authorization code to user)
+                    # Modify the client config to use OOB redirect URI
+                    if 'installed' in client_config:
+                        client_config['installed']['redirect_uris'] = ['urn:ietf:wg:oauth:2.0:oob']
+                    elif 'web' in client_config:
+                        client_config['web']['redirect_uris'] = ['urn:ietf:wg:oauth:2.0:oob']
+                    
                     flow = InstalledAppFlow.from_client_config(
                         client_config, GOOGLE_SCOPES)
                     
-                    # Generate authorization URL
-                    auth_url, _ = flow.authorization_url(prompt='consent')
+                    # Generate authorization URL with OOB redirect
+                    auth_url, _ = flow.authorization_url(
+                        prompt='consent',
+                        redirect_uri='urn:ietf:wg:oauth:2.0:oob'
+                    )
                     
                     await update.message.reply_text(
                         f"🔗 Please click this link to authenticate:\n\n{auth_url}\n\n"
-                        f"⚠️ Note: You'll need to complete authentication manually. "
-                        f"After authenticating, please run /practice again."
+                        f"⚠️ After authenticating, Google will show you an authorization code.\n"
+                        f"Copy that code and send it to the bot using:\n"
+                        f"/auth <code>\n\n"
+                        f"Example: /auth 4/0AbCdEf123..."
                     )
+                    
+                    # Store the flow temporarily for this user
+                    if not hasattr(context.bot_data, 'pending_auth_flows'):
+                        context.bot_data['pending_auth_flows'] = {}
+                    context.bot_data['pending_auth_flows'][update.effective_user.id] = flow
+                    
                     return
                     
                 except Exception as e:
@@ -461,6 +493,7 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                         pickle.dump(creds, token)
                     
                     logger.info("OAuth2 authentication completed")
+                    just_authenticated = True
                     
                 except Exception as e:
                     logger.error(f"OAuth flow failed: {e}")
@@ -469,14 +502,16 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                     )
                     return
         
-        # Rebuild Google services with refreshed credentials
+        # Rebuild Google services with credentials
         if creds and creds.valid:
             drive_service = build('drive', 'v3', credentials=creds)
             docs_service = build('docs', 'v1', credentials=creds)
             google_services_available = True
             logger.info("Google services initialized successfully")
             
-            await update.message.reply_text("✅ Authentication successful!")
+            # Only show success message if authentication/refresh just happened
+            if just_authenticated:
+                await update.message.reply_text("✅ Authentication successful!")
         else:
             await update.message.reply_text(
                 "❌ Authentication failed. Please try /practice again to re-authenticate."
@@ -659,19 +694,91 @@ Keep your explanation concise and student-friendly.
             "❌ An error occurred while checking your answer. Please try again."
         )
 
+async def auth_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle Google OAuth authorization code from user."""
+    global drive_service, docs_service, google_services_available
+    
+    # Check if user has a pending auth flow
+    if not hasattr(context.bot_data, 'pending_auth_flows'):
+        context.bot_data['pending_auth_flows'] = {}
+    
+    user_id = update.effective_user.id
+    if user_id not in context.bot_data['pending_auth_flows']:
+        await update.message.reply_text(
+            "❌ No pending authentication found.\n\n"
+            "Please start by running /practice first to initiate authentication."
+        )
+        return
+    
+    # Check if authorization code was provided
+    if not context.args or len(context.args) < 1:
+        await update.message.reply_text(
+            "❌ Please provide the authorization code.\n\n"
+            "Usage: /auth <authorization_code>\n"
+            "Example: /auth 4/0AbCdEf123..."
+        )
+        return
+    
+    # Get the authorization code
+    auth_code = ' '.join(context.args)
+    
+    try:
+        await update.message.reply_text("🔄 Processing authorization code...")
+        
+        # Get the stored flow
+        flow = context.bot_data['pending_auth_flows'][user_id]
+        
+        # Exchange authorization code for credentials
+        flow.fetch_token(code=auth_code)
+        creds = flow.credentials
+        
+        # Save the credentials
+        import pickle
+        with open('token.pickle', 'wb') as token:
+            pickle.dump(creds, token)
+        
+        # Rebuild Google services
+        from googleapiclient.discovery import build
+        drive_service = build('drive', 'v3', credentials=creds)
+        docs_service = build('docs', 'v1', credentials=creds)
+        google_services_available = True
+        
+        # Clean up the pending flow
+        del context.bot_data['pending_auth_flows'][user_id]
+        
+        logger.info(f"OAuth2 authentication completed for user {user_id}")
+        
+        await update.message.reply_text(
+            "✅ Authentication successful!\n\n"
+            "You can now use /practice to generate your math worksheet."
+        )
+        
+    except Exception as e:
+        logger.error(f"Auth command error: {e}")
+        await update.message.reply_text(
+            "❌ Failed to process authorization code.\n\n"
+            "Please make sure you copied the entire code correctly.\n"
+            "If the problem persists, try running /practice again to get a new authentication link."
+        )
+        # Clean up the failed flow
+        if user_id in context.bot_data['pending_auth_flows']:
+            del context.bot_data['pending_auth_flows'][user_id]
+
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.27
+v1.28
 📚 Available Commands:
 
 /start - Welcome message and introduction
 /help - Show this help message
-/practice - Start a math practice session
+/practice - Start a math practice session (requires Google authentication)
+/auth <code> - Submit Google authorization code (for production deployment)
 /check <question_number> <your_answer> - Check your answer and get feedback
 
 💡 How It Works:
 • Use /practice to generate a new math worksheet
+• If prompted, authenticate with Google by clicking the link and entering the code
 • Your worksheet will be created as a Google Doc
 • Practice the problems and use /check to verify your answers
 • Get detailed explanations if your answer is incorrect
@@ -692,6 +799,7 @@ def main() -> None:
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("practice", practice_command))
+    application.add_handler(CommandHandler("auth", auth_command))
     application.add_handler(CommandHandler("check", check_answer_command))
     
     # Token refresh is now handled on-demand via /practice command
