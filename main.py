@@ -431,29 +431,62 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                 try:
                     client_config = json.loads(google_creds_json)
                     
-                    # Use OOB flow for production (returns authorization code to user)
-                    # Modify the client config to use OOB redirect URI
+                    # Check what redirect URIs are available in the client config
+                    available_redirects = []
                     if 'installed' in client_config:
-                        client_config['installed']['redirect_uris'] = ['urn:ietf:wg:oauth:2.0:oob']
+                        available_redirects = client_config['installed'].get('redirect_uris', [])
+                        logger.info(f"Available redirect URIs (installed): {available_redirects}")
                     elif 'web' in client_config:
-                        client_config['web']['redirect_uris'] = ['urn:ietf:wg:oauth:2.0:oob']
+                        available_redirects = client_config['web'].get('redirect_uris', [])
+                        logger.info(f"Available redirect URIs (web): {available_redirects}")
+                    
+                    # Try to use the first available redirect URI from the config
+                    # Common redirect URIs for installed apps:
+                    # - http://localhost:8080/ (for local development)
+                    # - urn:ietf:wg:oauth:2.0:oob (deprecated OOB)
+                    # - http://localhost (another common option)
+                    
+                    if not available_redirects:
+                        logger.error("No redirect URIs found in client config")
+                        await update.message.reply_text(
+                            "❌ OAuth client configuration error.\n\n"
+                            "Please ensure your Google OAuth client has redirect URIs configured.\n"
+                            "For 'Desktop app' type, use: http://localhost"
+                        )
+                        return
+                    
+                    # Use the first redirect URI from the config
+                    redirect_uri = available_redirects[0]
+                    logger.info(f"Using redirect URI: {redirect_uri}")
                     
                     flow = InstalledAppFlow.from_client_config(
                         client_config, GOOGLE_SCOPES)
                     
-                    # Set the redirect URI explicitly on the flow object
-                    flow.redirect_uri = 'urn:ietf:wg:oauth:2.0:oob'
+                    # Set the redirect URI from the config
+                    flow.redirect_uri = redirect_uri
                     
                     # Generate authorization URL
                     auth_url, _ = flow.authorization_url(prompt='consent')
                     
-                    await update.message.reply_text(
-                        f"🔗 Please click this link to authenticate:\n\n{auth_url}\n\n"
-                        f"⚠️ After authenticating, Google will show you an authorization code.\n"
-                        f"Copy that code and send it to the bot using:\n"
-                        f"/auth <code>\n\n"
-                        f"Example: /auth 4/0AbCdEf123..."
-                    )
+                    # Provide different instructions based on redirect URI type
+                    if 'localhost' in redirect_uri:
+                        await update.message.reply_text(
+                            f"🔗 Please click this link to authenticate:\n\n{auth_url}\n\n"
+                            f"⚠️ The page will try to redirect to localhost (which won't work in production).\n"
+                            f"After you see the redirect error, copy the ENTIRE URL from your browser's address bar.\n"
+                            f"Then send it to the bot using:\n"
+                            f"/auth <full_url>\n\n"
+                            f"The URL will look like: http://localhost/?code=4/0AbCdEf123...\n"
+                            f"Send the entire URL including the code parameter."
+                        )
+                    else:
+                        await update.message.reply_text(
+                            f"🔗 Please click this link to authenticate:\n\n{auth_url}\n\n"
+                            f"⚠️ After authenticating, Google will show you an authorization code.\n"
+                            f"Copy that code and send it to the bot using:\n"
+                            f"/auth <code>\n\n"
+                            f"Example: /auth 4/0AbCdEf123..."
+                        )
                     
                     # Store the flow temporarily for this user
                     if not hasattr(context.bot_data, 'pending_auth_flows'):
@@ -713,20 +746,43 @@ async def auth_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     # Check if authorization code was provided
     if not context.args or len(context.args) < 1:
         await update.message.reply_text(
-            "❌ Please provide the authorization code.\n\n"
+            "❌ Please provide the authorization code or URL.\n\n"
             "Usage: /auth <authorization_code>\n"
-            "Example: /auth 4/0AbCdEf123..."
+            "Or: /auth <full_redirect_url>\n\n"
+            "Examples:\n"
+            "• /auth 4/0AbCdEf123...\n"
+            "• /auth http://localhost/?code=4/0AbCdEf123..."
         )
         return
     
-    # Get the authorization code
-    auth_code = ' '.join(context.args)
+    # Get the authorization code or URL
+    auth_input = ' '.join(context.args)
     
     try:
         await update.message.reply_text("🔄 Processing authorization code...")
         
         # Get the stored flow
         flow = context.bot_data['pending_auth_flows'][user_id]
+        
+        # Check if input is a full URL or just a code
+        if auth_input.startswith('http://') or auth_input.startswith('https://'):
+            # It's a full URL, extract the code from it
+            from urllib.parse import urlparse, parse_qs
+            parsed_url = urlparse(auth_input)
+            query_params = parse_qs(parsed_url.query)
+            
+            if 'code' not in query_params:
+                await update.message.reply_text(
+                    "❌ No authorization code found in the URL.\n\n"
+                    "Make sure to copy the entire URL with the code parameter."
+                )
+                return
+            
+            auth_code = query_params['code'][0]
+            logger.info(f"Extracted code from URL for user {user_id}")
+        else:
+            # It's just the code
+            auth_code = auth_input
         
         # Exchange authorization code for credentials
         flow.fetch_token(code=auth_code)
@@ -767,13 +823,13 @@ async def auth_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Send a message when the command /help is issued."""
     help_text = """
-v1.2.2
+v1.2.3
 📚 Available Commands:
 
 /start - Welcome message and introduction
 /help - Show this help message
 /practice - Start a math practice session (requires Google authentication)
-/auth <code> - Submit Google authorization code (for production deployment)
+/auth <code_or_url> - Submit Google authorization (code or redirect URL)
 /check <question_number> <your_answer> - Check your answer and get feedback
 
 💡 How It Works:
