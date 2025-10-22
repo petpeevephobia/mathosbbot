@@ -472,32 +472,21 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                     # Log the full auth URL to see what redirect_uri is actually being sent
                     logger.info(f"Generated auth URL: {auth_url}")
                     
-                    # Extract and log the redirect_uri from the auth URL
+                    # Extract and log the redirect_uri from the auth URL for debugging
                     from urllib.parse import urlparse, parse_qs
                     parsed = urlparse(auth_url)
                     params = parse_qs(parsed.query)
                     actual_redirect = params.get('redirect_uri', ['NOT FOUND'])[0]
                     logger.info(f"Actual redirect_uri in URL: {actual_redirect}")
                     
-                    # Send diagnostic info to user
-                    await update.message.reply_text(
-                        f"🔍 Debug Info:\n"
-                        f"• Client type: {'installed' if 'installed' in client_config else 'web'}\n"
-                        f"• Available redirects: {available_redirects}\n"
-                        f"• Using redirect: {redirect_uri}\n"
-                        f"• Actual in URL: {actual_redirect}"
-                    )
-                    
                     # Provide different instructions based on redirect URI type
                     if 'localhost' in redirect_uri:
                         await update.message.reply_text(
-                            f"🔗 Please click this link to authenticate:\n\n{auth_url}\n\n"
+                            f"🔗 Please click this link to authenticate:\n{auth_url}\n\n"
                             f"⚠️ The page will try to redirect to localhost (which won't work in production).\n"
                             f"After you see the redirect error, copy the ENTIRE URL from your browser's address bar.\n"
                             f"Then send it to the bot using:\n"
                             f"/auth <full_url>\n\n"
-                            f"The URL will look like: http://localhost/?code=4/0AbCdEf123...\n"
-                            f"Send the entire URL including the code parameter."
                         )
                     else:
                         await update.message.reply_text(
