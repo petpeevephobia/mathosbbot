@@ -441,11 +441,8 @@ async def practice_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
                     flow = InstalledAppFlow.from_client_config(
                         client_config, GOOGLE_SCOPES)
                     
-                    # Generate authorization URL with OOB redirect
-                    auth_url, _ = flow.authorization_url(
-                        prompt='consent',
-                        redirect_uri='urn:ietf:wg:oauth:2.0:oob'
-                    )
+                    # Generate authorization URL (redirect_uri already set in client_config)
+                    auth_url, _ = flow.authorization_url(prompt='consent')
                     
                     await update.message.reply_text(
                         f"🔗 Please click this link to authenticate:\n\n{auth_url}\n\n"
