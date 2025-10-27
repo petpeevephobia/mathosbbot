@@ -9,17 +9,15 @@ A Telegram bot that generates personalized math practice sessions using OpenAI's
 - **Google Docs Integration**: Automatically creates and shares practice worksheets
 - **Multiple Difficulty Levels**: Covers various math topics from basic arithmetic to advanced algebra
 - **Step-by-Step Solutions**: Provides detailed solutions for all problems
-- **📸 NEW: Image Grading**: Send photos of completed worksheets for automatic grading with AI-powered feedback
-- **📸 Smart Multiple Images**: Intelligent detection of missing solutions with guided collection
-- **🧠 Smart Detection**: Bot knows exactly how many solutions your worksheet has and tracks coverage
+- **Answer Checking**: Verify your answers and get detailed explanations for incorrect responses
 
 ## Commands
 
 - `/start` - Welcome message and introduction
 - `/help` - Show available commands
 - `/practice` - Generate a personalized math practice session
-- `/process` - Process collected images immediately
-- **📸 Send Photo(s)** - Send one or multiple photos of your completed worksheet for automatic grading
+- `/auth <code_or_url>` - Submit Google authorization (code or redirect URL)
+- `/check <question_number> <your_answer>` - Check your answer and get feedback
 
 ## Setup
 
@@ -29,7 +27,6 @@ A Telegram bot that generates personalized math practice sessions using OpenAI's
 - Telegram Bot Token (from [@BotFather](https://t.me/botfather))
 - OpenAI API Key
 - Google API Credentials (optional, for Google Docs integration)
-- **Tesseract OCR** (for image grading feature) - See installation instructions below
 
 ### Installation
 
@@ -62,12 +59,7 @@ A Telegram bot that generates personalized math practice sessions using OpenAI's
    GOOGLE_CREDENTIALS_FILE=credentials.json
    ```
 
-5. **Install Tesseract OCR (for image grading)**
-   - **Windows**: Run `python install_tesseract.py` or see `TESSERACT_INSTALLATION.md`
-   - **macOS**: `brew install tesseract`
-   - **Linux**: `sudo apt-get install tesseract-ocr`
-
-6. **Google API Setup (Optional)**
+5. **Google API Setup (Optional)**
    - Go to [Google Cloud Console](https://console.cloud.google.com/)
    - Create a new project or select existing one
    - Enable Google Drive API and Google Docs API
@@ -112,42 +104,16 @@ When Google API credentials are properly configured, the bot will:
 - Make documents publicly accessible
 - Share the document link with users
 
-### Image Grading Feature
+### Answer Checking Feature
 
-The bot now supports automatic grading of completed worksheets with both single and multiple image support:
+The bot supports checking your answers against the generated solutions:
 
-#### **Single Image Mode:**
 1. Generate a practice session with `/practice`
-2. Complete the worksheet on paper
-3. Take a photo of your answers (make sure answers are numbered: 1., 2., etc.)
-4. Send the photo to the bot
-5. Receive detailed grading results
+2. Complete the worksheet
+3. Use `/check <question_number> <your_answer>` to verify your answers
+4. Get detailed feedback and explanations for incorrect answers
 
-#### **Smart Multiple Images Mode:**
-1. Generate a practice session with `/practice`
-2. Complete the worksheet on paper (may span multiple pages)
-3. Take photos of your answers (one photo per page/section)
-4. Send the first photo - the bot analyzes what solutions you have
-5. The bot intelligently determines if it needs more images:
-   - **Complete**: If all solutions found → Process immediately!
-   - **Partial**: If missing solutions → Bot asks for more images
-   - **Smart Tracking**: Bot tells you exactly which solutions are missing
-6. Send additional photos as needed (up to 10 total)
-7. Bot automatically processes when all solutions are found or after 10 seconds
-8. Use `/process` to manually trigger processing if needed
-
-#### **Grading Results Include:**
-- Question-by-question feedback
-- Total score and percentage
-- Letter grade (A, B, C, D, F)
-- Encouraging messages based on performance
-
-**Requirements for Image Grading:**
-- Clear, well-lit photos
-- Numbered answers (1., 2., 3., etc.)
-- Readable handwriting
-- Tesseract OCR installed on the system
-- Each image collection session lasts 5 minutes
+**Example:** `/check 1 42`
 
 ## API Keys Required
 
